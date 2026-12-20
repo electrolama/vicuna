@@ -31,33 +31,46 @@ type managerAPI interface {
 }
 
 type apiServer struct {
-	manager  managerAPI
-	hub      *hub
+	sessions *sessionRegistry
+	original *serialSession
 	static   http.FileSystem
-	hardware *hardwareRegistry
 	config   deploymentConfig
 }
 
 func newAPIServer(manager managerAPI, events *hub, static http.FileSystem, config deploymentConfig) *apiServer {
-	return &apiServer{manager: manager, hub: events, static: static, hardware: newHardwareRegistry(manager), config: config}
+	sessions := newSessionRegistry(manager, events)
+	return &apiServer{sessions: sessions, original: sessions.get("1"), static: static, config: config}
 }
 
 func (s *apiServer) routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/sessions", s.handleSessions)
+	mux.HandleFunc("POST /api/sessions", s.handleSessions)
+	mux.HandleFunc("PATCH /api/sessions/{id}", s.handleSession)
+	mux.HandleFunc("DELETE /api/sessions/{id}", s.handleSession)
+	mux.HandleFunc("GET /api/sessions/{id}/{action...}", s.handleSession)
+	mux.HandleFunc("POST /api/sessions/{id}/{action...}", s.handleSession)
+	mux.HandleFunc("GET /api/session-events", s.handleSessionEvents)
 	mux.HandleFunc("GET /api/ports", s.handlePorts)
-	mux.HandleFunc("GET /api/status", s.handleStatus)
+	mux.HandleFunc("GET /api/status", s.handleSession)
 	mux.HandleFunc("GET /api/config", s.handleConfig)
 	mux.HandleFunc("GET /api/about", s.handleAbout)
-	mux.HandleFunc("GET /api/signals", s.handleSignals)
+	mux.HandleFunc("GET /api/signals", s.handleSession)
 	mux.HandleFunc("GET /api/hardware", s.handleHardware)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
-	mux.HandleFunc("POST /api/connect", s.handleConnect)
-	mux.HandleFunc("POST /api/disconnect", s.handleDisconnect)
-	mux.HandleFunc("POST /api/send", s.handleSend)
-	mux.HandleFunc("POST /api/control", s.handleControl)
-	mux.HandleFunc("POST /api/hardware/control", s.handleHardwareControl)
+	mux.HandleFunc("POST /api/connect", s.handleSession)
+	mux.HandleFunc("POST /api/disconnect", s.handleSession)
+	mux.HandleFunc("POST /api/send", s.handleSession)
+	mux.HandleFunc("POST /api/control", s.handleSession)
+	mux.HandleFunc("POST /api/hardware/control", s.handleSession)
 	mux.Handle("/", http.FileServer(s.static))
-	handler := sameOrigin(mux)
+	handler := sameOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if instance := r.Header.Get("X-Vicuna-Instance"); instance != "" && instance != s.sessions.instanceID {
+			writeError(w, http.StatusConflict, errors.New("Vicuña restarted. Wait for the sessions to reload"))
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	if s.config.Password != "" {
 		handler = passwordProtection(s.config.Password, handler)
 	}
@@ -65,7 +78,7 @@ func (s *apiServer) routes() http.Handler {
 }
 
 func (s *apiServer) handlePorts(w http.ResponseWriter, _ *http.Request) {
-	ports, err := s.manager.Ports()
+	ports, err := s.original.manager.Ports()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -73,7 +86,7 @@ func (s *apiServer) handlePorts(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ports": ports})
 }
 
-func (s *apiServer) handleStatus(w http.ResponseWriter, _ *http.Request) {
+func (s *serialSession) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.manager.Status())
 }
 
@@ -88,33 +101,20 @@ func (s *apiServer) handleAbout(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-func (s *apiServer) handleSignals(w http.ResponseWriter, _ *http.Request) {
+func (s *serialSession) handleSignals(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.manager.Signals())
 }
 
 func (s *apiServer) handleHardware(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"modules": s.hardware.Definitions()})
+	writeJSON(w, http.StatusOK, map[string]any{"modules": s.original.hardware.Definitions()})
 }
 
-func (s *apiServer) handleConnect(w http.ResponseWriter, r *http.Request) {
-	var config serialConfig
-	if err := readJSON(r, &config); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
-	}
-	if err := s.manager.Connect(config); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, s.manager.Status())
-}
-
-func (s *apiServer) handleDisconnect(w http.ResponseWriter, _ *http.Request) {
+func (s *serialSession) handleDisconnect(w http.ResponseWriter, _ *http.Request) {
 	s.manager.Disconnect()
 	writeJSON(w, http.StatusOK, s.manager.Status())
 }
 
-func (s *apiServer) handleSend(w http.ResponseWriter, r *http.Request) {
+func (s *serialSession) handleSend(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Encoding string `json:"encoding"`
 		Data     string `json:"data"`
@@ -139,7 +139,7 @@ func (s *apiServer) handleSend(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int{"written": len(data)})
 }
 
-func (s *apiServer) handleControl(w http.ResponseWriter, r *http.Request) {
+func (s *serialSession) handleControl(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Action     string `json:"action"`
 		DTR        *bool  `json:"dtr"`
@@ -172,7 +172,7 @@ func (s *apiServer) handleControl(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *apiServer) handleHardwareControl(w http.ResponseWriter, r *http.Request) {
+func (s *serialSession) handleHardwareControl(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Module  string `json:"module"`
 		Control string `json:"control"`
@@ -190,6 +190,14 @@ func (s *apiServer) handleHardwareControl(w http.ResponseWriter, r *http.Request
 }
 
 func (s *apiServer) handleEvents(w http.ResponseWriter, r *http.Request) {
+	s.streamEvents(w, r, false)
+}
+
+func (s *apiServer) handleSessionEvents(w http.ResponseWriter, r *http.Request) {
+	s.streamEvents(w, r, true)
+}
+
+func (s *apiServer) streamEvents(w http.ResponseWriter, r *http.Request, all bool) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, errors.New("streaming is unavailable"))
@@ -199,12 +207,21 @@ func (s *apiServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	events, unsubscribe := s.hub.subscribe()
+	h := s.original.hub
+	if all {
+		h = s.sessions.events
+	}
+	events, unsubscribe := h.subscribe()
 	defer unsubscribe()
-	status, _ := json.Marshal(event{Type: "status", Time: time.Now(), Status: pointerTo(s.manager.Status())})
-	fmt.Fprintf(w, "data: %s\n\n", status)
-	signals, _ := json.Marshal(event{Type: "signals", Time: time.Now(), Signals: pointerTo(s.manager.Signals())})
-	fmt.Fprintf(w, "data: %s\n\n", signals)
+	if all {
+		value, _ := json.Marshal(event{Type: "sessions", InstanceID: s.sessions.instanceID, Sessions: s.sessions.snapshot()})
+		fmt.Fprintf(w, "data: %s\n\n", value)
+	} else {
+		status, _ := json.Marshal(event{Type: "status", Time: time.Now(), Status: pointerTo(s.original.manager.Status())})
+		fmt.Fprintf(w, "data: %s\n\n", status)
+		signals, _ := json.Marshal(event{Type: "signals", Time: time.Now(), Signals: pointerTo(s.original.manager.Signals())})
+		fmt.Fprintf(w, "data: %s\n\n", signals)
+	}
 	flusher.Flush()
 
 	keepalive := time.NewTicker(15 * time.Second)
@@ -216,6 +233,10 @@ func (s *apiServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case value, open := <-events:
 			if !open {
 				return
+			}
+			if all && value.Type == "sessions" {
+				value.InstanceID = s.sessions.instanceID
+				value.Sessions = s.sessions.snapshot()
 			}
 			payload, err := json.Marshal(value)
 			if err != nil {

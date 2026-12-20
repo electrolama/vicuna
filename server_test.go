@@ -22,7 +22,7 @@ func (f *fakeManager) Ports() ([]portInfo, error) {
 	return []portInfo{{Name: "COM7", USB: true, VID: "1A86", PID: "55D3", Product: "USB Serial"}}, nil
 }
 func (f *fakeManager) Connect(config serialConfig) error {
-	f.status = serialStatus{Connected: true, Config: &config}
+	f.status = connectedStatus(config)
 	return nil
 }
 func (f *fakeManager) Disconnect()           { f.status = serialStatus{} }

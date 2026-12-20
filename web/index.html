@@ -10,6 +10,34 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
+  <nav class="session-bar" aria-label="Serial sessions">
+    <div id="sessionTabs" class="session-tabs" role="tablist" aria-label="Serial sessions" aria-multiselectable="true"></div>
+    <button id="addSession" class="session-add" title="New serial session" aria-label="New serial session">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New session
+    </button>
+    <div class="layouts" role="group" aria-label="Side-by-side panes">
+      <button data-panes="1" title="One pane" aria-label="One pane"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/></svg></button>
+      <button data-panes="2" title="Two panes" aria-label="Two panes"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M12 4v16"/></svg></button>
+      <button data-panes="3" title="Three panes" aria-label="Three panes"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M9 4v16m6-16v16"/></svg></button>
+    </div>
+    <button id="toggleControls" class="text-button" aria-controls="controls">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M15 4v16"/><path d="M18.5 7v10" stroke-width="3"/></svg><span>Controls</span>
+    </button>
+  </nav>
+  <div id="sessionWorkspace" class="session-workspace">
+    <div id="panes" class="panes"></div>
+    <aside id="controls" aria-labelledby="controlTarget">
+      <div id="controlTarget" class="pane-heading" aria-live="polite" aria-atomic="true">
+        <span>Controls for</span><b class="pane-number"></b><strong></strong><small></small>
+      </div>
+    </aside>
+  </div>
+  <div id="emptyWorkspace" class="workspace-empty" hidden><strong>No sessions open</strong><span>Use + to start a serial session.</span></div>
+  <div id="workspaceNotice" class="workspace-notice" role="status" hidden></div>
+  <template id="sessionTemplate">
+  <button class="pane-heading" aria-controls="controls" title="Select this session for hardware and connection controls">
+    <b class="pane-number"></b><strong></strong><small></small><span>Active</span>
+  </button>
   <div class="app-shell">
     <div id="serialPopover" class="popover serial-popover" hidden>
       <div class="popover-title">Serial framing</div>
@@ -48,8 +76,8 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="4"/></svg><span>Dark</span>
         </button>
         <div class="toolbar-divider"></div>
-        <button id="clearButton" class="text-button" title="Clear all views">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg>Clear
+        <button id="clearButton" class="text-button clear-button" title="Clear all views" aria-label="Clear all views">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg><span>Clear</span>
         </button>
         <button id="exportButton" class="icon-button small" title="Export active view" aria-label="Export active view">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 17v3h14v-3"/></svg>
@@ -100,12 +128,12 @@
       </label>
       <label class="ending-field" title="Line ending appended to text sends">
         <span>Ending</span>
-        <select id="lineEnding"><option value="crlf">CRLF</option><option value="lf">LF</option><option value="cr">CR</option><option value="none">None</option></select>
+        <select id="lineEnding" aria-label="Line ending"><option value="crlf">CRLF</option><option value="lf">LF</option><option value="cr">CR</option><option value="none">None</option></select>
       </label>
       <button id="sendButton" class="send-button" disabled>Send <kbd>Enter</kbd></button>
     </footer>
 
-    <aside class="right-panel" aria-label="Connection and hardware settings">
+    <div class="right-panel">
       <section class="side-section">
         <div class="side-section-heading"><span>Connection</span><span id="streamStatus" class="stream-status" title="Browser event stream"><i></i> UI link</span></div>
         <label class="side-field-label" for="portSelect">COM port</label>
@@ -173,10 +201,23 @@
           <div><dt>Build</dt><dd id="appBuild">—</dd></div>
         </dl>
       </section>
-    </aside>
+    </div>
 
     <div id="toastRegion" class="toast-region" aria-live="polite"></div>
   </div>
+  </template>
+
+  <dialog id="sessionDialog" class="session-dialog" aria-labelledby="sessionDialogTitle" aria-describedby="sessionDialogMessage">
+    <form method="dialog">
+      <h2 id="sessionDialogTitle"></h2>
+      <p id="sessionDialogMessage"></p>
+      <label id="sessionNameLabel">Session name<input id="sessionNameInput" type="text" maxlength="80" autocomplete="off"></label>
+      <div class="session-dialog-actions">
+        <button class="text-button" value="cancel" formnovalidate>Cancel</button>
+        <button id="sessionDialogAccept" class="text-button" value="accept">Save</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="backendUnavailable" class="backend-unavailable" role="status" aria-live="assertive" hidden>
     <div class="backend-unavailable-card">
@@ -188,5 +229,7 @@
   <script src="xterm.js" defer></script>
   <script src="xterm-addon-fit.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="layout.js" defer></script>
+  <script src="sessions.js" defer></script>
 </body>
 </html>

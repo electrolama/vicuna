@@ -63,10 +63,10 @@ func mainExit(args []string) int {
 	return 0
 }
 
-// application owns the server and serial port independently of the platform UI.
+// application owns the server and serial sessions independently of the platform UI.
 type application struct {
 	server   *http.Server
-	manager  *serialManager
+	sessions *sessionRegistry
 	url      string
 	done     chan error
 	stopOnce sync.Once
@@ -92,7 +92,7 @@ func startApplication(options launchOptions) (*application, error) {
 	hub := newHub()
 	manager := newSerialManager(hub)
 	api := newAPIServer(manager, hub, http.FS(static), config)
-	app := &application{manager: manager, done: make(chan error, 1)}
+	app := &application{sessions: api.sessions, done: make(chan error, 1)}
 	app.server = &http.Server{
 		Addr:              options.listen,
 		Handler:           app.trackRequests(api.routes()),
@@ -141,10 +141,10 @@ func (a *application) Close() {
 		a.stopping = true
 		a.mu.Unlock()
 		// Close cancels long-lived event streams. Drain handlers before releasing
-		// the serial port so an in-flight Connect cannot reopen it after Quit.
+		// serial ports so an in-flight Connect cannot reopen it after Quit.
 		_ = a.server.Close()
 		a.requests.Wait()
-		a.manager.Disconnect()
+		a.sessions.closeAll()
 	})
 }
 

@@ -51,7 +51,13 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
 
       - name: Check browser JavaScript syntax
-        run: node --check web/app.js
+        run: |
+          node --check web/app.js
+          node --check web/layout.js
+          node --check web/sessions.js
+
+      - name: Test browser session isolation
+        run: node --test tests/session-ui.test.cjs
 
       - name: Validate example configuration
         run: python3 -m json.tool vicuna.example.json >/dev/null

@@ -22,7 +22,7 @@ func TestDisplayAddress(t *testing.T) {
 }
 
 func TestEmbeddedTerminalAssets(t *testing.T) {
-	for _, path := range []string{"web/xterm.js", "web/xterm-addon-fit.js", "web/xterm.css"} {
+	for _, path := range []string{"web/xterm.js", "web/xterm-addon-fit.js", "web/xterm.css", "web/layout.js", "web/sessions.js"} {
 		contents, err := webAssets.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read embedded %s: %v", path, err)
@@ -44,9 +44,13 @@ func TestEmbeddedTerminalAssets(t *testing.T) {
 		strings.Index(page, `src="xterm.js"`),
 		strings.Index(page, `src="xterm-addon-fit.js"`),
 		strings.Index(page, `src="app.js"`),
+		strings.Index(page, `src="layout.js"`),
+		strings.Index(page, `src="sessions.js"`),
 	}
-	if positions[0] < 0 || positions[1] <= positions[0] || positions[2] <= positions[1] {
-		t.Fatalf("terminal scripts are missing or loaded out of order: %v", positions)
+	for i, position := range positions {
+		if position < 0 || (i > 0 && position <= positions[i-1]) {
+			t.Fatalf("terminal scripts are missing or loaded out of order: %v", positions)
+		}
 	}
 
 	app, err := webAssets.ReadFile("web/app.js")
@@ -60,10 +64,5 @@ func TestEmbeddedTerminalAssets(t *testing.T) {
 	}
 	if strings.Contains(string(app), "— preset") {
 		t.Error("port refresh must not re-add a missing serial port as a preset")
-	}
-	for _, contract := range []string{"setInterval(() => refreshPorts(false)", "refreshPorts(false);", "setBackendAvailable(false)", "setBackendAvailable(true)"} {
-		if !strings.Contains(string(app), contract) {
-			t.Errorf("embedded frontend is missing %q", contract)
-		}
 	}
 }
