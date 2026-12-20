@@ -6,17 +6,22 @@ import (
 )
 
 type event struct {
-	Type      string        `json:"type"`
-	Time      time.Time     `json:"time"`
-	Direction string        `json:"direction,omitempty"`
-	Data      []byte        `json:"data,omitempty"`
-	Status    *serialStatus `json:"status,omitempty"`
-	Signals   *modemSignals `json:"signals,omitempty"`
-	Message   string        `json:"message,omitempty"`
+	InstanceID string        `json:"instanceId,omitempty"`
+	SessionID  string        `json:"sessionId,omitempty"`
+	Sessions   []sessionInfo `json:"sessions,omitempty"`
+	Type       string        `json:"type"`
+	Time       time.Time     `json:"time"`
+	Direction  string        `json:"direction,omitempty"`
+	Data       []byte        `json:"data,omitempty"`
+	Status     *serialStatus `json:"status,omitempty"`
+	Signals    *modemSignals `json:"signals,omitempty"`
+	Message    string        `json:"message,omitempty"`
 }
 
 type hub struct {
-	mu          sync.RWMutex
+	sessionID   string
+	parent      *hub
+	mu          sync.Mutex
 	subscribers map[chan event]struct{}
 }
 
@@ -41,16 +46,25 @@ func (h *hub) subscribe() (<-chan event, func()) {
 }
 
 func (h *hub) publish(value event) {
+	if h.sessionID != "" {
+		value.SessionID = h.sessionID
+	}
 	if value.Time.IsZero() {
 		value.Time = time.Now()
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+	if h.parent != nil {
+		h.parent.publish(value)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	for ch := range h.subscribers {
 		select {
 		case ch <- value:
 		default:
-			// A slow browser must not be allowed to stall the serial reader.
+			// Force a fresh snapshot on reconnect instead of silently losing
+			// session lifecycle or connection state behind a busy byte stream.
+			delete(h.subscribers, ch)
+			close(ch)
 		}
 	}
 }

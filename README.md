@@ -4,6 +4,7 @@ Vicuña is an extensible, browser-based serial monitor and terminal for embedded
 
 ## Highlights
 
+- **Session tabs** — connect several serial devices in one window, with independent terminals, logs, settings, and hardware controls. Background tabs keep receiving output.
 - **Terminal** — xterm.js-powered VT/ECMA-48 emulation with ANSI colour, correct cursor and wide-character handling, alternate-screen support, paste, navigation keys, reflow, and scrollback.
 - **Monitor** — timestamped RX/TX logging with visible control characters, optional ANSI colour, and export.
 - **Hex** — binary-safe 16-byte rows with RX/TX offsets, timestamps, ASCII equivalents, and export.
@@ -41,6 +42,18 @@ The serial port, baud rate, framing, and connection action live together in the 
 
 See [Hardware modules](docs/hardware-modules.md) for the extension contract and example.
 
+## Session tabs and panes
+
+Choose **+ New session** to add a device. Click the pencil on the selected tab or double-click a tab to rename it. Each session has its own Terminal, Monitor, and Hex views. Switching tabs keeps the output and send draft. Blue text marks new output on a background tab. The port selector identifies devices in use by other tabs.
+
+Use the layout buttons at the top right to show one, two, or three sessions side by side. Click inside a pane to make it active. The blue **Active** header and the **Controls for** header show the same pane number, name, and connected port. Check that label before changing hardware settings. **Controls** hides or shows the shared panel, which moves below the panes on narrow screens.
+
+Selecting a visible session's tab focuses its pane. Selecting a hidden session replaces the active pane. Switching to one pane keeps the active session visible. Your browser remembers the pane count and whether controls are hidden.
+
+Disconnect keeps the output. Closing the session discards its output and releases the port. Vicuña asks for confirmation before closing a connected session.
+
+Sessions are shared by browser windows connected to the same running server. Closing or disconnecting a session affects every window. Refreshing reattaches to existing connections, but terminal and log history exists only in that browser page and is cleared by a refresh. Closing the browser leaves serial connections running; quitting Vicuña releases all ports. Restarting starts with one disconnected session. See [Architecture notes](docs/architecture.md) for details.
+
 ## Configuration
 
 Copy `vicuna.example.json` to `vicuna.json` and edit it for the target host. Configuration can select the serial port, baud rate, framing, operating mode, theme, hardware module, initial output states, and optional password protection.
@@ -76,12 +89,13 @@ Vicuña looks for `vicuna.json` in the working directory and beside the executab
 
 ## Development
 
-Go 1.27 or newer is required:
+Go 1.27 or newer is required. The browser-controller tests also use Node.js 24:
 
 ```sh
 go test ./...
 go vet ./...
 go build -trimpath -o vicuna .
+node --test tests/session-ui.test.cjs
 ```
 
 For a Windows build without a console window, use `go build -trimpath -ldflags="-H windowsgui" -o vicuna.exe .`. The resulting executable still supports `-console`, `-help`, and `-version`. See [Windows deployment](docs/deployment.md#windows) for logs and troubleshooting.

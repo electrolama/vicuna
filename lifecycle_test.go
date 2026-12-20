@@ -68,10 +68,14 @@ func TestApplicationClosesEventStreamAndSerialPort(t *testing.T) {
 	if _, err := reader.ReadString('\n'); err != nil {
 		t.Fatal(err)
 	}
+	manager := app.sessions.get("1").manager.(*serialManager)
+	second := app.sessions.get(app.sessions.create().ID).manager.(*serialManager)
+	otherPort := &statusTestPort{}
+	second.current = &connection{port: otherPort}
 	port := &statusTestPort{}
-	app.manager.mu.Lock()
-	app.manager.current = &connection{port: port}
-	app.manager.mu.Unlock()
+	manager.mu.Lock()
+	manager.current = &connection{port: port}
+	manager.mu.Unlock()
 	closed := make(chan struct{})
 	go func() { app.Close(); close(closed) }()
 	select {
@@ -79,7 +83,7 @@ func TestApplicationClosesEventStreamAndSerialPort(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("shutdown did not cancel the event stream")
 	}
-	if !port.closed || app.manager.Status().Connected {
+	if !port.closed || manager.Status().Connected || !otherPort.closed || second.Status().Connected {
 		t.Fatal("shutdown left the serial port connected")
 	}
 	if err := <-app.done; err != nil {
@@ -90,7 +94,9 @@ func TestApplicationClosesEventStreamAndSerialPort(t *testing.T) {
 }
 
 func TestShutdownDrainsConnectBeforeDisconnect(t *testing.T) {
-	app := &application{manager: newSerialManager(newHub())}
+	events := newHub()
+	manager := newSerialManager(events)
+	app := &application{sessions: newSessionRegistry(manager, events)}
 	started, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	releaseHandler := func() { releaseOnce.Do(func() { close(release) }) }
@@ -100,9 +106,9 @@ func TestShutdownDrainsConnectBeforeDisconnect(t *testing.T) {
 		<-r.Context().Done()
 		close(cancelled)
 		<-release // Simulate a device opening after the connection was cancelled.
-		app.manager.mu.Lock()
-		app.manager.current = &connection{port: port}
-		app.manager.mu.Unlock()
+		manager.mu.Lock()
+		manager.current = &connection{port: port}
+		manager.mu.Unlock()
 	}))
 	server := httptest.NewServer(handler)
 	defer func() {
@@ -139,7 +145,7 @@ func TestShutdownDrainsConnectBeforeDisconnect(t *testing.T) {
 		t.Fatal("shutdown did not finish after the request drained")
 	}
 	<-requestDone
-	if !port.closed || app.manager.Status().Connected {
+	if !port.closed || manager.Status().Connected {
 		t.Fatal("a late connection escaped shutdown")
 	}
 }

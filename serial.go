@@ -15,19 +15,25 @@ import (
 )
 
 type serialConfig struct {
-	Port     string `json:"port"`
-	Baud     int    `json:"baud"`
-	DataBits int    `json:"dataBits"`
-	Parity   string `json:"parity"`
-	StopBits string `json:"stopBits"`
-	DTR      bool   `json:"dtr"`
-	RTS      bool   `json:"rts"`
+	// Assigned by the session when opening a device. These fields are never
+	// accepted from deployment JSON or from the serial settings payload.
+	connectionID string
+	hardware     string
+	Port         string `json:"port"`
+	Baud         int    `json:"baud"`
+	DataBits     int    `json:"dataBits"`
+	Parity       string `json:"parity"`
+	StopBits     string `json:"stopBits"`
+	DTR          bool   `json:"dtr"`
+	RTS          bool   `json:"rts"`
 }
 
 type serialStatus struct {
-	Connected bool          `json:"connected"`
-	Config    *serialConfig `json:"config,omitempty"`
-	Error     string        `json:"error,omitempty"`
+	ConnectionID string        `json:"connectionId,omitempty"`
+	Hardware     string        `json:"hardware,omitempty"`
+	Connected    bool          `json:"connected"`
+	Config       *serialConfig `json:"config,omitempty"`
+	Error        string        `json:"error,omitempty"`
 }
 
 type modemSignals struct {
@@ -90,6 +96,7 @@ func (c *connection) close() {
 type serialManager struct {
 	mu      sync.RWMutex
 	current *connection
+	lastErr string // keep the disconnect reason across session-list snapshots
 	hub     *hub
 	open    serialOpener
 	ports   portEnumerator
@@ -165,6 +172,7 @@ func (m *serialManager) Connect(config serialConfig) error {
 	m.mu.Lock()
 	previous := m.current
 	m.current = next
+	m.lastErr = ""
 	m.mu.Unlock()
 	if previous != nil {
 		previous.close()
@@ -182,6 +190,7 @@ func (m *serialManager) Disconnect() {
 	m.mu.Lock()
 	previous := m.current
 	m.current = nil
+	m.lastErr = ""
 	m.mu.Unlock()
 	if previous == nil {
 		return
@@ -197,10 +206,13 @@ func (m *serialManager) Status() serialStatus {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if m.current == nil {
-		return serialStatus{Connected: false}
+		return serialStatus{Error: m.lastErr}
 	}
-	config := m.current.config
-	return serialStatus{Connected: true, Config: &config}
+	return connectedStatus(m.current.config)
+}
+
+func connectedStatus(config serialConfig) serialStatus {
+	return serialStatus{Connected: true, Config: &config, ConnectionID: config.connectionID, Hardware: config.hardware}
 }
 
 func (m *serialManager) Signals() modemSignals {
@@ -232,7 +244,7 @@ func (m *serialManager) Write(data []byte) error {
 		n, err := active.port.Write(data[written:])
 		if n > 0 {
 			chunk := append([]byte(nil), data[written:written+n]...)
-			m.hub.publish(event{Type: "data", Direction: "tx", Data: chunk})
+			m.publishCurrent(active, event{Type: "data", Direction: "tx", Data: chunk})
 			written += n
 		}
 		if err != nil {
@@ -266,13 +278,11 @@ func (m *serialManager) SetSignals(dtr, rts *bool) error {
 		}
 		active.config.RTS = *rts
 	}
-	status := serialStatus{Connected: true}
-	config := active.config
-	status.Config = &config
-	m.mu.Unlock()
+	status := connectedStatus(active.config)
 	m.hub.publish(event{Type: "status", Status: &status})
+	m.mu.Unlock()
 	if signals, current := m.signalSnapshot(active); current {
-		m.hub.publish(event{Type: "signals", Signals: &signals})
+		m.publishCurrent(active, event{Type: "signals", Signals: &signals})
 	}
 	return nil
 }
@@ -309,7 +319,7 @@ func (m *serialManager) readLoop(active *connection) {
 		n, err := active.port.Read(buffer)
 		if n > 0 {
 			chunk := append([]byte(nil), buffer[:n]...)
-			m.hub.publish(event{Type: "data", Direction: "rx", Data: chunk})
+			m.publishCurrent(active, event{Type: "data", Direction: "rx", Data: chunk})
 		}
 		if err != nil {
 			m.failConnection(active, err)
@@ -354,6 +364,15 @@ func (m *serialManager) isCurrent(active *connection) bool {
 	return m.current == active
 }
 
+// Late I/O and modem polls must not update a replacement connection.
+func (m *serialManager) publishCurrent(active *connection, value event) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.current == active {
+		m.hub.publish(value)
+	}
+}
+
 func (m *serialManager) failConnection(active *connection, err error) {
 	m.mu.Lock()
 	if m.current != active {
@@ -361,13 +380,13 @@ func (m *serialManager) failConnection(active *connection, err error) {
 		return
 	}
 	m.current = nil
-	m.mu.Unlock()
-
-	active.close()
-	status := serialStatus{Connected: false, Error: err.Error()}
-	m.hub.publish(event{Type: "status", Status: &status, Message: err.Error()})
+	m.lastErr = err.Error()
+	status := serialStatus{Error: m.lastErr}
+	m.hub.publish(event{Type: "status", Status: &status, Message: m.lastErr})
 	signals := modemSignals{}
 	m.hub.publish(event{Type: "signals", Signals: &signals})
+	m.mu.Unlock()
+	active.close()
 }
 
 func (m *serialManager) signalLoop(active *connection) {
@@ -381,7 +400,7 @@ func (m *serialManager) signalLoop(active *connection) {
 			return
 		}
 		if first || signals != previous {
-			m.hub.publish(event{Type: "signals", Signals: &signals})
+			m.publishCurrent(active, event{Type: "signals", Signals: &signals})
 			previous = signals
 			first = false
 		}

@@ -49,7 +49,7 @@ The generic implementation is in `hardware_generic.go` and `GenericRS232Module` 
 5. Register the implementation in `availableHardwareModules` in `hardware.go`.
 6. Add tests for the definition and every writable mapping.
 
-The `/api/hardware` endpoint exposes registered definitions to the browser. `/api/hardware/control` routes a module control back to its service adapter.
+The `/api/hardware` endpoint exposes registered definitions to the browser. The browser chooses the profile at connection time and sends controls to `/api/sessions/{id}/hardware/control`. All windows attached to that connection see the same hardware profile. The legacy `/api/hardware/control` route addresses the original session only.
 
 ### Browser-side steps
 
